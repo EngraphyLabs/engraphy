@@ -195,8 +195,11 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Through env, never spliced into the script: a free-text input
+          # interpolated into `run:` is code, not data.
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $name = "pgvector-$env:PGVECTOR_VERSION-pg16-windows-x64.zip"
           Compress-Archive -Path artifact/* -DestinationPath $name
-          gh release upload "${{ inputs.release_tag }}" $name --clobber
+          gh release upload "$env:RELEASE_TAG" $name --clobber

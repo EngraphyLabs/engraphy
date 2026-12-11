@@ -200,6 +200,9 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Through env, never spliced into the script: a free-text input
+          # interpolated into `run:` is code, not data.
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release upload "${{ inputs.release_tag }}" (Get-ChildItem deploy/windows/Engraphy-Setup-*).FullName --clobber
+          gh release upload "$env:RELEASE_TAG" (Get-ChildItem deploy/windows/Engraphy-Setup-*).FullName --clobber
