@@ -13,20 +13,17 @@ they land) so the semantics live in one place: +1 recall_count, last_recalled_at
 
 async def bump_recall(cur, node_ids) -> None:
     """Batched recall bump for the nodes a read returned. Runs inside the read's
-    own transaction (a plain UPDATE; the trigger keeps updated_at stable). The
-    ids are the SURFACED results -- nodes the caller actually saw -- not every
-    scanned candidate. Empty -> no-op.
+    own transaction (the trigger keeps updated_at stable). The ids are the
+    SURFACED results -- nodes the caller actually saw -- not every scanned
+    candidate. Empty -> no-op.
 
-    E1 is single-principal, so every returned node is owner-writable and the
-    nodes UPDATE RLS policy (USING readable / WITH CHECK writable) is satisfied.
-    The readable-but-not-writable case (a teammate's team-read scope) only exists
-    once E6 introduces read-without-write grants; hardening recall for it is
-    deferred to E6 (see the recall-stats-vs-nodes-touch question)."""
+    Goes through engraphy_bump_recall (migration 0029), not a plain UPDATE: the
+    nodes UPDATE policy is USING readable / WITH CHECK writable, so a plain
+    UPDATE over a node in a team-read scope, or one held by a read-level grant,
+    failed the whole read. The function re-imposes space and READABLE scope
+    explicitly and touches only the two recall columns, so a read needs read
+    rights and nothing more."""
     ids = list(node_ids)
     if not ids:
         return
-    await cur.execute(
-        "UPDATE nodes SET recall_count = recall_count + 1, last_recalled_at = now() "
-        "WHERE id = ANY(%s)",
-        (ids,),
-    )
+    await cur.execute("SELECT engraphy_bump_recall(%s::uuid[])", (ids,))

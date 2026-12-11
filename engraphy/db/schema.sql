@@ -75,6 +75,22 @@ $$;
 
 
 --
+-- Name: engraphy_bump_recall(uuid[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.engraphy_bump_recall(node_ids uuid[]) RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+  UPDATE nodes
+     SET recall_count = recall_count + 1, last_recalled_at = now()
+   WHERE id = ANY(node_ids)
+     AND space_id = current_setting('engraphy.space_id', true)
+     AND scope_id IN (SELECT engraphy_readable_scopes())
+$$;
+
+
+--
 -- Name: engraphy_readable_scopes(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1288,4 +1304,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('0024'),
     ('0026'),
     ('0027'),
-    ('0028');
+    ('0028'),
+    ('0029');

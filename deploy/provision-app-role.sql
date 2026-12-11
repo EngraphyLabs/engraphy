@@ -86,6 +86,7 @@ GRANT SELECT, INSERT, UPDATE ON api_tokens, audit_log TO engraphy_app;
 GRANT EXECUTE ON FUNCTION engraphy_readable_scopes() TO engraphy_app;
 GRANT EXECUTE ON FUNCTION engraphy_writable_scopes() TO engraphy_app;
 GRANT EXECUTE ON FUNCTION engraphy_validate_attrs(jsonb, jsonb) TO engraphy_app;
+GRANT EXECUTE ON FUNCTION engraphy_bump_recall(uuid[]) TO engraphy_app;
 
 -- /healthz reads schema_migrations through the app-role pool
 -- (applied_schema_version) -- unconditional here, unlike conftest.py's test
