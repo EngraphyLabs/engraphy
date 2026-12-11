@@ -216,6 +216,34 @@ async def test_token_create_by_non_admin_is_role(pool, admin_space):
     assert exc.value.code == "ROLE"
 
 
+_RESTRICTED_TOKEN_CALLS = (
+    (admin_token_create, {"principal": "admin1", "client_name": "escape", "role": "readwrite"}),
+    (admin_member_add, {"id": "newbie", "display_name": "New B"}),
+    (admin_member_archive, {"id": "member2"}),
+    (admin_scope_visibility, {"scope_id": "scope1", "visibility": "team-read"}),
+    (admin_grant, {"scope_id": "scope1", "principal": "admin1", "level": "read"}),
+)
+
+
+async def test_admin_tools_refuse_a_no_scope_all_token(pool, admin_space, conn):
+    """A restricted token held by a space_admin cannot reach any admin tool:
+    each of them could hand the bearer back the reach no_scope_all withholds
+    (a fresh unrestricted token, a grant, a wider visibility). Refused before
+    any write, so nothing lands -- not even an audit row."""
+    ctx = AuthContext("t1", admin_space, "admin1", "pytest-client", "readwrite", no_scope_all=True)
+    for tool, arguments in _RESTRICTED_TOKEN_CALLS:
+        with pytest.raises(ToolError) as exc:
+            await tool(pool, ctx, arguments)
+        assert exc.value.code == "ROLE", tool.__name__
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FROM api_tokens WHERE space_id = %s", (admin_space,))
+    assert cur.fetchone()[0] == 0
+    cur.execute("SELECT count(*) FROM audit_log WHERE space_id = %s", (admin_space,))
+    assert cur.fetchone()[0] == 0
+    cur.execute("SELECT count(*) FROM principals WHERE space_id = %s AND id = 'newbie'", (admin_space,))
+    assert cur.fetchone()[0] == 0
+
+
 async def test_token_create_for_an_archived_principal_is_validation(pool, admin_space, conn):
     """A token for an archived principal could never pass the door check, so the
     mint is refused with a reason and no credential is stored."""
