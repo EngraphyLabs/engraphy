@@ -64,6 +64,23 @@ BODY_MAX = 8000
 # and the source text is deterministically the turn(s) the model cites, never
 # re-summarised, so nothing is invented.
 LLM_RETAIN_SOURCE_TEXT = True
+
+# When true, an LLM draft whose node type declares an `as_of` attribute (the
+# pack's "the date this fact holds from") and that the extractor left without a
+# valid one is stamped with the date of the session it came from. A draft whose
+# type does not declare `as_of` has a stray one removed, because a closed spec
+# rejects the key and the whole memory used to be lost with it.
+#
+# Why: a knowledge update is only recognisable as the newer value if the store
+# can say when each value was stated. In live use `created_at` does that, since
+# an agent writes as it learns; an imported conversation is written in one go,
+# so every node carries the import time and two values for the same thing look
+# equally recent. The session date is the importer's own knowledge of when a
+# statement was made, from the transcript, never from a question or an answer
+# key. On BEAM-100K most knowledge-update misses picked the older of two stored
+# values (analysis 11 Dec 2026).
+LLM_STAMP_AS_OF = True
+AS_OF = "as_of"
 _SOURCE_MARKER = "\n\nSource (verbatim):\n"
 
 
@@ -223,6 +240,7 @@ class LLMExtractor:
         max_tokens: int = 16000,
         retain_source_text: bool = LLM_RETAIN_SOURCE_TEXT,
         max_prompt_chars: int | None = None,
+        stamp_dates: bool = LLM_STAMP_AS_OF,
     ) -> None:
         from bench.core.llm import load_prompt
 
@@ -236,6 +254,7 @@ class LLMExtractor:
         self.effort = effort
         self.max_tokens = max_tokens
         self.retain_source_text = retain_source_text
+        self.stamp_dates = stamp_dates
         self.schema = build_extraction_schema(pack)
         self._node_types = dict(pack.get("node_types") or {})
         self._edge_types = tuple(sorted((pack.get("edge_types") or {}).keys()))
@@ -337,7 +356,8 @@ class LLMExtractor:
 
         payload = resp.data if resp.data is not None else {}
         nodes, edges = _drafts_from_payload(
-            payload, window, self._node_types, retain_source_text=self.retain_source_text)
+            payload, window, self._node_types, retain_source_text=self.retain_source_text,
+            stamp_dates=self.stamp_dates)
         return ExtractResult(
             nodes=nodes,
             edges=edges,
@@ -476,11 +496,11 @@ def _render_window(window: ExtractWindow, node_types: dict, edge_types: tuple,
     lines += ["", "# Edge types", "", ", ".join(edge_types) or "none", ""]
 
     if window.prior_titles:
-        lines += ["# Memories already stored from earlier sessions", ""]
+        lines += ["# Memories already stored from earlier in this conversation", ""]
         lines += [f"- {t}" for t in window.prior_titles]
         lines.append("")
     else:
-        lines += ["# Memories already stored from earlier sessions", "", "(none)", ""]
+        lines += ["# Memories already stored from earlier in this conversation", "", "(none)", ""]
 
     lines += [f"# Conversation window (session {window.session.session_id})", ""]
     if window.session.timestamp:
@@ -492,8 +512,82 @@ def _render_window(window: ExtractWindow, node_types: dict, edge_types: tuple,
     return "\n".join(lines)
 
 
+_MONTHS = {m.lower(): i for i, m in enumerate(
+    ("January", "February", "March", "April", "May", "June", "July", "August",
+     "September", "October", "November", "December"), start=1)}
+_MONTHS.update({k[:3]: v for k, v in list(_MONTHS.items())})
+
+
+def session_date_iso(timestamp: str | None) -> str | None:
+    """A session timestamp as an ISO date (YYYY-MM-DD), or None if unreadable.
+
+    Covers the shapes the shipped corpora use, and an ISO timestamp:
+    BEAM `March-15-2024`, LoCoMo `1:56 pm on 8 May, 2023`, LongMemEval
+    `2023/05/20 (Sat) 02:21`. Anything else returns None rather than a guess,
+    and the draft is then left as the extractor wrote it.
+    """
+    import datetime
+    import re
+
+    if not timestamp:
+        return None
+    s = str(timestamp).strip()
+
+    def _iso(y: int, m: int, d: int) -> str | None:
+        try:
+            return datetime.date(y, m, d).isoformat()
+        except ValueError:
+            return None
+
+    if m := re.match(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s):
+        return _iso(int(m[1]), int(m[2]), int(m[3]))
+    # Month-DD-YYYY / Month DD, YYYY
+    if m := re.search(r"([A-Za-z]+)[-\s]+(\d{1,2})(?:st|nd|rd|th)?,?[-\s]+(\d{4})", s):
+        month = _MONTHS.get(m[1].lower()) or _MONTHS.get(m[1].lower()[:3])
+        if month:
+            return _iso(int(m[3]), month, int(m[2]))
+    # DD Month, YYYY
+    if m := re.search(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+),?\s+(\d{4})", s):
+        month = _MONTHS.get(m[2].lower()) or _MONTHS.get(m[2].lower()[:3])
+        if month:
+            return _iso(int(m[3]), month, int(m[1]))
+    return None
+
+
+def _declares(spec: dict | None, key: str) -> bool:
+    attrs = (spec or {}).get("attrs") or {}
+    return key in (attrs.get("required") or {}) or key in (attrs.get("optional") or {})
+
+
+def stamp_as_of(attrs: dict, spec: dict | None, session_date: str | None) -> dict:
+    """`attrs` with `as_of` set from the session date where the type declares it.
+
+    An `as_of` the extractor gave is kept when it is a valid date under the
+    engine's own rule (a partial such as `2024-03` included); an invalid one is
+    replaced by the session date, or dropped when there is none. A type that does
+    not declare `as_of` has the key removed. Nothing else in `attrs` changes.
+    """
+    from engraphy.core.attr_spec import validate_attrs
+
+    out = dict(attrs or {})
+    if not _declares(spec, AS_OF):
+        out.pop(AS_OF, None)
+        return out
+    given = out.get(AS_OF)
+    if given is not None and not validate_attrs(
+            {"attrs": {"optional": {AS_OF: {"type": "date"}}, "closed": True}},
+            {AS_OF: given}):
+        return out
+    if session_date:
+        out[AS_OF] = session_date
+    else:
+        out.pop(AS_OF, None)
+    return out
+
+
 def _drafts_from_payload(
-    payload: dict, window: ExtractWindow, node_types: dict, *, retain_source_text: bool = False
+    payload: dict, window: ExtractWindow, node_types: dict, *, retain_source_text: bool = False,
+    stamp_dates: bool = False,
 ) -> tuple[tuple[NodeDraft, ...], tuple[EdgeDraft, ...]]:
     """Turn the model's JSON into drafts, dropping anything unusable.
 
@@ -509,6 +603,7 @@ def _drafts_from_payload(
     # nothing (the model cannot smuggle in text that was not shown).
     turn_text = {t.turn_id: f"{t.speaker}: {t.text}" for t in window.turns if t.turn_id}
 
+    session_date = session_date_iso(window.session.timestamp) if stamp_dates else None
     drafts: list[NodeDraft] = []
     local_ids: set[str] = set()
     for i, raw in enumerate(payload.get("memories") or []):
@@ -525,6 +620,9 @@ def _drafts_from_payload(
             body = _append_source_text(body, raw.get("source_turn_ids"), turn_text)
         local_id = f"{prefix}:{raw.get('local_id') or i}"
         supersedes = raw.get("supersedes_title")
+        attrs = {k: v for k, v in (raw.get("attrs") or {}).items() if v is not None}
+        if stamp_dates:
+            attrs = stamp_as_of(attrs, node_types.get(node_type), session_date)
         try:
             drafts.append(
                 NodeDraft(
@@ -532,7 +630,7 @@ def _drafts_from_payload(
                     node_type=node_type,
                     title=title,
                     body=body[:BODY_MAX],
-                    attrs={k: v for k, v in (raw.get("attrs") or {}).items() if v is not None},
+                    attrs=attrs,
                     # Resolved from title to a real node id by the ingest loop,
                     # which owns the title -> id map across sessions.
                     supersedes_local_id=str(supersedes) if supersedes else None,

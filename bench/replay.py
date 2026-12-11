@@ -39,7 +39,13 @@ from collections import Counter
 
 from bench import offline
 from bench.core import run as harness
-from bench.core.answer import READER_CONTRACTS, READER_STANCES, Reader, is_abstention
+from bench.core.answer import (
+    READER_CONTRACTS,
+    READER_DEFAULT_CONTRACT,
+    READER_STANCES,
+    Reader,
+    is_abstention,
+)
 from bench.core.judge import Verdict
 from bench.core.providers import ClaudeCLIClient
 from bench.core.retrieve import Retrieval
@@ -65,7 +71,7 @@ def main() -> int:
     ap.add_argument("--name", required=True)
     ap.add_argument("--select", default="all")
     ap.add_argument("--envelopes")
-    ap.add_argument("--contract", default="verify", choices=READER_CONTRACTS)
+    ap.add_argument("--contract", default=READER_DEFAULT_CONTRACT, choices=READER_CONTRACTS)
     ap.add_argument("--stance", default="grounded", choices=READER_STANCES)
     ap.add_argument("--skill-path")
     ap.add_argument("--judge-passes", type=int, default=3)

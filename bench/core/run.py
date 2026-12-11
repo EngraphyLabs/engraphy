@@ -69,7 +69,13 @@ from engraphy.core import embedding
 from bench.adapters.beam import BeamLoader
 from bench.adapters.locomo import LoCoMoLoader
 from bench.adapters.longmemeval import LongMemEvalLoader
-from bench.core.answer import READER_CONTRACTS, READER_STANCES, Reader, build_reader_system
+from bench.core.answer import (
+    READER_CONTRACTS,
+    READER_DEFAULT_CONTRACT,
+    READER_STANCES,
+    Reader,
+    build_reader_system,
+)
 from bench.core.diagnostics import (
     MAX_CONTEXT_NODES,
     compact_context,
@@ -78,6 +84,8 @@ from bench.core.diagnostics import (
 )
 from bench.core.corpus import Corpus, Question, dataset_digest
 from bench.core.extract import LLM_RETAIN_SOURCE_TEXT as _LLM_RETAIN_SOURCE_TEXT
+from bench.core.extract import LLM_STAMP_AS_OF as _LLM_STAMP_AS_OF
+from bench.core.ingest import PRIOR_TITLES_PER_WINDOW as _PRIOR_TITLES_PER_WINDOW
 from bench.core.extract import LLMExtractor, VerbatimExtractor
 from bench.core.ingest import AlwaysDistinct, LLMAdjudicate, ingest_haystack
 from bench.core.judge import JUDGE_PASSES, Judge, self_consistency
@@ -615,7 +623,7 @@ async def _retrieve_with_retry(strategy, pool, arm_space, q, meter, *, tries: in
 # ------------------------------------------------------------------------- answer
 async def phase_answer(pool, ck: Checkpoint, corpus: Corpus, arms: list[Arm],
                        pack_spaces: dict, principal: str, *, concurrency: int,
-                       stance: str = "grounded", contract: str = "verify",
+                       stance: str = "grounded", contract: str = READER_DEFAULT_CONTRACT,
                        provider: str = "claude-cli") -> None:
     """Retrieve and read, checkpointing each answer the moment it returns.
 
@@ -1430,6 +1438,7 @@ def build_manifest(args, corpus: Corpus, arms: list[Arm], pack_meta: dict,
         "prompt_hashes": {
             "extract.md": prompt_hash("extract.md"),
             "extract-wide.md": prompt_hash("extract-wide.md"),
+            "extract-wide-assistant.md": prompt_hash("extract-wide-assistant.md"),
             "judge.md": prompt_hash("judge.md"),
             "adjudicate.md": prompt_hash("adjudicate.md"),
             # read.md is retired: the reader's instruction is now the shipped
@@ -1439,6 +1448,17 @@ def build_manifest(args, corpus: Corpus, arms: list[Arm], pack_meta: dict,
         "embedding_revision": embedding.MODEL_REVISION,
         "llm_extractor": {
             "retain_source_text": _LLM_RETAIN_SOURCE_TEXT,
+            "stamp_as_of_from_session_date": _LLM_STAMP_AS_OF,
+            "prior_titles_per_window": _PRIOR_TITLES_PER_WINDOW,
+            "dates_note": (
+                "stamp_as_of_from_session_date: a draft whose type declares `as_of` "
+                "and has no valid one gets the source session's date; a stray "
+                "`as_of` on a type that does not declare it is removed. "
+                "prior_titles_per_window: every extraction window sees the titles "
+                "written so far, including earlier windows of the same session, so "
+                "an update can name the value it replaces. Both from the BEAM "
+                "knowledge-update analysis, 2026-12-11."
+            ),
             "note": (
                 "When true, the LLM extractor appends the verbatim text of the "
                 "turns each memory cites (source_turn_ids) to the node body, so a "
@@ -1610,10 +1630,14 @@ async def main() -> int:
                     help="Per-space config row applied to EVERY arm's space identically, "
                          "e.g. --space-config dedup.t_high=0.98 (value parsed as JSON). "
                          "Repeatable. Recorded in the manifest.")
-    ap.add_argument("--reader-contract", default="verify", choices=sorted(READER_CONTRACTS),
-                    help="how the reader lays out its reply: 'verify' (default) names the "
-                         "subject, the fact asked for and the memory stating it on a CHECK "
-                         "line before the ANSWER line; 'direct' is the single-line reply")
+    ap.add_argument("--reader-contract", default=READER_DEFAULT_CONTRACT,
+                    choices=sorted(READER_CONTRACTS),
+                    help="how the reader lays out its reply: 'shaped' (default) has a CHECK "
+                         "line, then an ANSWER in the shape the question asks for (lines "
+                         "for a sequence, start and end for a span, full steps or code), "
+                         "per the shipped skill; 'verify' is the CHECK line plus a "
+                         "one-sentence ANSWER (the default before Dec 2026); 'direct' is "
+                         "the single-line reply")
     ap.add_argument("--calibration-sample", type=int, default=40)
     ap.add_argument("--max-prompt-chars", type=int, default=None,
                     help="opt-in: the longest rendered extraction window sent in one "

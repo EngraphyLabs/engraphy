@@ -1,6 +1,6 @@
 You extract durable memories from a conversation, for storage in a typed memory system.
 
-You are given a window of consecutive turns from one conversation, and the titles of memories already stored from earlier sessions of the same conversation. Produce the memories worth keeping.
+You are given a window of consecutive turns from one conversation, and the titles of memories already stored from earlier in the same conversation (earlier sessions, and earlier windows of this session). Produce the memories worth keeping.
 
 ## What to extract
 
@@ -56,6 +56,12 @@ Edges are what lets a later reader move from one memory to a related one, so emi
 If a memory in this window **replaces** an earlier fact — the same subject and property, with a new value that makes the old one no longer true — set `supersedes_title` to the exact prior title it replaces, copied verbatim from the list you were given.
 
 Use this only for genuine replacement: a job that changed, a preference that reversed, a plan that moved. A fact that merely adds detail to an earlier one is not a replacement — leave `supersedes_title` unset and emit a `relates_to` edge instead.
+
+A changed value is a replacement: a date or deadline that moved, a number, price, count, version or limit that was revised, a status that changed, a tool or approach that was swapped for another. When the new value is stated and a prior title records the old one, set `supersedes_title`, and have the new memory's body state the new value and, in a few words, the one it replaces ("moved from April 1 to April 5"), because the replaced memory stops being returned.
+
+A later statement that contradicts an earlier one without presenting itself as a change ("I've never used it" after "I used it last week") is not a replacement. Leave `supersedes_title` unset, so both statements stay in memory.
+
+When the conversation says the date a fact, decision or opinion holds from, set `as_of` to it. Otherwise leave `as_of` unset; the session date is filled in for you.
 
 If nothing in the prior titles matches exactly, leave `supersedes_title` unset rather than guessing at the closest one.
 

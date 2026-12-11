@@ -51,6 +51,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import re
 from dataclasses import dataclass
 
 from bench.core.corpus import Question
@@ -63,6 +64,7 @@ __all__ = [
     "READER_CONTRACTS",
     "READER_DEFAULT_CONTRACT",
     "READER_DEFAULT_STANCE",
+    "READER_MAX_TOKENS",
     "READER_OUTPUT_CONTRACT",
     "READER_SKILL",
     "READER_STANCES",
@@ -270,14 +272,30 @@ READER_SKILL = "answer-discipline.md"
 READER_STANCES = ("strict", "grounded", "facts")
 READER_DEFAULT_STANCE = "grounded"
 
-# How the reader lays out its reply. `verify`, the default, has it name the
-# subject, the fact asked for, and the memory that states that fact on a CHECK
-# line, then give its answer on an ANSWER line; only the answer is graded. The
-# check puts the skill's subject-and-occasion test in front of every answer and
-# every decline. `direct` is the single-line reply, kept byte for byte so a run
-# under it can be reproduced.
-READER_CONTRACTS = ("verify", "direct")
-READER_DEFAULT_CONTRACT = "verify"
+# How the reader lays out its reply. `shaped`, the default since December 2026,
+# keeps the CHECK line and lets the answer take the shape the question asks for,
+# as the shipped skill's "Give the answer the shape the question asks for"
+# section describes: a bare phrase for a name or a date, one item per line for a
+# sequence, start and end for a span, the full steps or code for a task. Its
+# ANSWER may run over several lines. `verify` has it name the subject, the fact
+# asked for, and the memory that states that fact on a CHECK line, then give a
+# one-sentence answer on an ANSWER line; only the answer is graded. `direct` is
+# the single-line reply. `verify` and `direct` are kept byte for byte so a run
+# under either can be reproduced (with the skill file at that run's commit).
+#
+# Why `shaped` replaced `verify` as the default: the one-sentence cap is not
+# something a deployed agent is told, and on BEAM-100K it cost most of the gap
+# (analysis 11 Dec 2026): ordered answers on one line read as one event, spans
+# lost their end dates, and steps, code and summaries were squeezed into a
+# sentence. The fix lives in the shipped skill, so real use gets it too; the
+# contract only stops overriding it.
+READER_CONTRACTS = ("shaped", "verify", "direct")
+READER_DEFAULT_CONTRACT = "shaped"
+
+# A shaped answer can be a code block or a list of steps, so it needs room. A
+# reply cut off at max_tokens is an errored answer, which a resume re-asks, so
+# too small a cap costs calls rather than silently shortening answers.
+READER_MAX_TOKENS = {"shaped": 4000, "verify": 1000, "direct": 1000}
 
 _OUTPUT_BASE = (
     "## Output format for this evaluation\n\n"
@@ -330,9 +348,55 @@ _VERIFY_FORMAT = (
 )
 
 
+_SHAPED_BASE = (
+    "## Output format for this evaluation\n\n"
+    "You are being evaluated, so you cannot ask the user or issue further tool "
+    "calls -- answer only from the memory already provided in this message. "
+    "Give the answer the shape the question asks for, as the skill above "
+    "describes: a bare phrase where the question asks for a name, a date, a "
+    "number, or a place; one item per line, in order, where it asks for a "
+    "sequence; the start and the end where it asks about a span of time; every "
+    "member of a set; the full steps, code, or summary where it asks for one. "
+    "Where memory holds more than one value for the same thing, follow the "
+    "skill: give the latest, and where they cannot be ordered, say that memory "
+    "holds both and give each, since you cannot ask. Where the request asks you "
+    "to do something, do it and apply every instruction and preference the "
+    "memory records for this user. No preamble, no restating the question."
+)
+
+_SHAPED_FORMAT = (
+    "\n\nLay out your reply as a line that begins `CHECK:`, then a line that "
+    "begins `ANSWER:`. The CHECK line says, in a few words, who or what the "
+    "question is about, the specific fact or task it asks for, and the title of "
+    "the returned memory that states or supports it, or `none`. Everything after "
+    "`ANSWER:` is your answer, in the shape above, and it may run over several "
+    "lines; when you decline, it is exactly INSUFFICIENT. The grader sees only "
+    "the text after `ANSWER:`."
+)
+
+
+def _shaped_contract(stance: str) -> str:
+    if stance == "facts":
+        tail = (" If no returned memory relates to the question, reply with exactly "
+                "the single word INSUFFICIENT.")
+    elif stance == "grounded":
+        tail = (" If the question asks what is true or what happened, and the memory "
+                "neither states the answer nor supports a grounded inference, reply "
+                "with exactly the single word INSUFFICIENT. A request to do something "
+                "is never declined for lack of memory.")
+    else:
+        tail = (" Following the discipline above: if the question asks what is true "
+                "or what happened and the provided memory does not contain the "
+                "answer, reply with exactly the single word INSUFFICIENT. A request "
+                "to do something is never declined for lack of memory.")
+    return _SHAPED_BASE + tail + _SHAPED_FORMAT
+
+
 def _output_contract(stance: str, contract: str = READER_DEFAULT_CONTRACT) -> str:
     if contract not in READER_CONTRACTS:
         raise ValueError(f"unknown reader contract {contract!r}; choose {READER_CONTRACTS}")
+    if contract == "shaped":
+        return _shaped_contract(stance)
     if stance == "facts":
         text = _OUTPUT_BASE + (
             " A request for a suggestion or advice may take up to four sentences. "
@@ -354,14 +418,28 @@ def _output_contract(stance: str, contract: str = READER_DEFAULT_CONTRACT) -> st
     return text
 
 
+# A line that opens with ANSWER:, bold or not ("**ANSWER:**").
+_SHAPED_ANSWER = re.compile(r"(?m)^[ \t*_]*ANSWER:[*_]*[ \t]*")
+
+
 def split_reply(raw: str, contract: str = READER_DEFAULT_CONTRACT) -> tuple[str, str]:
     """`(check, answer)` from one reader reply.
 
     Under `direct` the whole reply is the answer. Under `verify` the answer is the
-    text after the last `ANSWER:`. A reply with no marker is kept whole as the
-    answer, so a formatting slip is graded on what the reader said rather than
-    scored as an empty answer.
+    text after the last `ANSWER:`. Under `shaped` it is everything after the
+    first line that starts with `ANSWER:`, so a multi-line answer, or code that
+    happens to contain the word, is kept whole. A reply with no marker is kept
+    whole as the answer, so a formatting slip is graded on what the reader said
+    rather than scored as an empty answer.
     """
+    if contract == "shaped":
+        m = _SHAPED_ANSWER.search(raw)
+        if m is None:
+            return "", raw
+        check = raw[:m.start()].strip().strip("*").strip()
+        if check.upper().startswith("CHECK:"):
+            check = check[len("CHECK:"):].strip().strip("*").strip()
+        return check, raw[m.end():].strip()
     if contract != "verify" or "ANSWER:" not in raw:
         return "", raw
     head, _, answer = raw.rpartition("ANSWER:")
@@ -410,7 +488,7 @@ def build_reader_system(stance: str = READER_DEFAULT_STANCE, *,
             "The reader's governing instruction is the shipped skill file, loaded "
             f"by path (sha256 verifiable against the committed file), applied under "
             f"the '{stance}' inference stance the skill defines. A general "
-            "output-format contract (INSUFFICIENT token + conciseness) is appended "
+            "output-format contract (INSUFFICIENT token + answer layout) is appended "
             "so answers are machine-scorable. skills/retrieval.md is not loaded: "
             "the reader issues no retrieval calls, so that guidance does not apply. "
             f"The retrieval envelope is presented to the reader via render_envelope "
@@ -495,7 +573,7 @@ class Reader:
     setting, not tuned per result, and it is recorded in the manifest.
     """
 
-    def __init__(self, client, *, effort: str = "medium", max_tokens: int = 1000,
+    def __init__(self, client, *, effort: str = "medium", max_tokens: int | None = None,
                  stance: str = READER_DEFAULT_STANCE,
                  contract: str = READER_DEFAULT_CONTRACT,
                  skill_path: str | pathlib.Path | None = None) -> None:
@@ -505,7 +583,7 @@ class Reader:
         self.system, self.system_manifest = build_reader_system(
             stance, contract=contract, skill_path=skill_path)
         self.effort = effort
-        self.max_tokens = max_tokens
+        self.max_tokens = max_tokens if max_tokens is not None else READER_MAX_TOKENS[contract]
 
     @property
     def prompt_hash(self) -> str:

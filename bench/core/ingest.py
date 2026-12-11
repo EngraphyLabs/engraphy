@@ -26,6 +26,7 @@ number under every policy.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -48,6 +49,13 @@ __all__ = [
 ]
 
 SOURCE_CLIENT = "engraphy-bench"
+
+# When true (since Dec 2026), each extraction window is shown the titles of every
+# memory written so far in the haystack, including earlier windows of the same
+# session. Before, a session's windows all saw the titles as they stood when the
+# session began, so an update stated later in a long session could not be linked
+# to the value it replaced. Recorded in the run manifest.
+PRIOR_TITLES_PER_WINDOW = True
 
 Resolution = Literal["distinct", "merge"]
 
@@ -365,7 +373,17 @@ async def ingest_haystack(
             # grow quadratically in session count.
             prior_titles=tuple(prior_titles[-200:]),
         )
-        for window in windows:
+        for raw_window in windows:
+            # Refresh the prior titles before every window, not once per session:
+            # a long session splits into several windows, and a value updated
+            # later in the same session could not name the memory it replaces
+            # when that memory came from an earlier window of the session. Titles
+            # only, capped as above, so the cost stays linear.
+            window = (
+                dataclasses.replace(raw_window, prior_titles=tuple(prior_titles[-200:]))
+                if PRIOR_TITLES_PER_WINDOW
+                else raw_window
+            )
             # In a thread: the extractor is a blocking model call, and holding the
             # event loop would serialise haystacks meant to ingest side by side.
             # Within this haystack the order is unchanged, one window at a time.
