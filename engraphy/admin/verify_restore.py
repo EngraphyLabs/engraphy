@@ -15,7 +15,7 @@ import uuid
 
 import psycopg
 
-from engraphy.admin.migrate import expected_schema_version
+from engraphy.admin.migrate import expected_schema_version, libpq_conninfo_and_env
 from engraphy.core import sentinel
 
 # spaces.id has no FK dependency, so this probe always runs and always
@@ -85,9 +85,10 @@ def _scratch_database(admin_conninfo: str, name_prefix: str = "engraphy_verify_r
 def _restore(dump_path: pathlib.Path, scratch_conninfo: str) -> None:
     if shutil.which("pg_restore") is None:
         raise VerifyRestoreError("pg_restore not found on PATH -- install the Postgres client tools")
+    safe_conninfo, env = libpq_conninfo_and_env(scratch_conninfo)  # password via env, not argv
     result = subprocess.run(
-        ["pg_restore", "--no-owner", "--no-privileges", "--dbname", scratch_conninfo, str(dump_path)],
-        capture_output=True, text=True, check=False,
+        ["pg_restore", "--no-owner", "--no-privileges", "--dbname", safe_conninfo, str(dump_path)],
+        capture_output=True, text=True, check=False, env=env,
     )
     # pg_restore exits nonzero on ANY warning (e.g. "role does not exist" for
     # ownership it can't reassign, harmless with --no-owner) as well as real

@@ -26,11 +26,16 @@ new_secret() {
 
 if [ ! -f .env ]; then
     echo '[up] no .env found; generating one with fresh random passwords'
-    {
-        printf 'POSTGRES_PASSWORD=%s\n' "$(new_secret)"
-        printf 'ENGRAPHY_APP_ROLE_PASSWORD=%s\n' "$(new_secret)"
-        printf 'ENGRAPHY_HOST_PORT=%s\n' "${ENGRAPHY_HOST_PORT:-8000}"
-    } > .env
+    # umask in a subshell: .env holds the postgres superuser password, so it
+    # is created owner-only rather than at the usual world-readable 0644.
+    (
+        umask 077
+        {
+            printf 'POSTGRES_PASSWORD=%s\n' "$(new_secret)"
+            printf 'ENGRAPHY_APP_ROLE_PASSWORD=%s\n' "$(new_secret)"
+            printf 'ENGRAPHY_HOST_PORT=%s\n' "${ENGRAPHY_HOST_PORT:-8000}"
+        } > .env
+    )
     echo '[up] wrote .env (git-ignored; keep it, the database is tied to these passwords)'
 else
     echo '[up] using existing .env'

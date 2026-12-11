@@ -39,6 +39,7 @@ import pathlib
 import psycopg
 
 import engraphy
+from engraphy.admin.migrate import create_private_file
 from engraphy.core.sentinel import RESERVED_NODE_TYPES
 
 FORMAT = "engraphy.space-export"
@@ -148,6 +149,9 @@ def export_space(conninfo: str, space_id: str, out_path, scopes: list[str] | Non
     }
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    # The bundle holds every private scope of the space: owner-only, created
+    # that way before the first byte is written.
+    create_private_file(out_path)
     with out_path.open("w", encoding="utf-8", newline="\n") as fh:
         def emit(obj):
             fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
