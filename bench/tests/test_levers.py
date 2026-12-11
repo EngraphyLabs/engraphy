@@ -154,7 +154,7 @@ def test_direct_contract_is_the_published_contract_byte_for_byte():
 def test_verify_contract_adds_the_check_and_answer_lines():
     text = _output_contract("grounded", "verify")
     assert text.startswith(PUBLISHED_GROUNDED_CONTRACT) and "`CHECK:`" in text
-    assert set(READER_CONTRACTS) == {"verify", "direct"}
+    assert set(READER_CONTRACTS) == {"shaped", "verify", "direct"}
 
 
 @pytest.mark.parametrize(("raw", "contract", "expected"), [

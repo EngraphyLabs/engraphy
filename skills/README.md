@@ -16,7 +16,7 @@ connected server's tool list and error messages, not hard-coded here.
 
 | Skill | Covers |
 |-------|--------|
-| [answer-discipline.md](answer-discipline.md) | Answering from memory: use only what retrieval returned; say so plainly when the answer isn't there. |
+| [answer-discipline.md](answer-discipline.md) | Answering from memory: use only what retrieval returned; say so plainly when the answer isn't there; give the answer the shape the question asks for; when values disagree, the latest wins and an unordered conflict is named. |
 | [retrieval.md](retrieval.md) | Which read tool for which job — `search`, `briefing`, `traverse`, `get` — and what each returns. |
 | [writing-and-dedup.md](writing-and-dedup.md) | Writing memory, the dedup bands and the handshake, and the **contradiction contract**: when a merge means you must `supersede`. |
 | [scopes-and-visibility.md](scopes-and-visibility.md) | Where memory lives, what you can and cannot see, and how to write to the right place. |

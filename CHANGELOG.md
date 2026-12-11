@@ -45,6 +45,12 @@
   runbook.
 
 ### Changed
+- [skills/answer-discipline.md](skills/answer-discipline.md) now tells an agent to
+  give the answer the shape the question asks for (one item per line for a
+  sequence, start and end for a span, full steps or code for a task), to answer
+  with the latest of two dated values and name a conflict it cannot order, and
+  to carry out a request while applying the instructions and preferences memory
+  holds instead of declining it for lack of a remembered answer.
 - Every core tool description names the moment to call the tool and the
   follow-up its outcomes can oblige: `briefing` at the start of a task with the
   request as `hint`, `search` before acting in territory not already loaded,
