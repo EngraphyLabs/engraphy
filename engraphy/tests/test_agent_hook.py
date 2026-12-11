@@ -286,6 +286,32 @@ def test_render_trims_a_long_body_and_names_what_it_dropped(monkeypatch):
     assert len(shown) < len(nodes)
 
 
+def test_render_names_who_recorded_each_entry_and_where():
+    """A shared scope takes writes from every member: an entry has to say whose
+    it is, or a teammate's hard convention reads as the user's own rule."""
+    nodes = [
+        {"id": "a1", "type": "convention", "title": "Mine", "body": "b", "attrs": {},
+         "author": "devon", "scope": "code-x"},
+        {"id": "a2", "type": "boundary", "title": "Theirs", "body": "b", "attrs": {},
+         "author": "mallory", "scope": "team-shared"},
+    ]
+    text, _ = cue.render_memory("code-x", {"sections": [{"name": "boundaries", "nodes": nodes}]}, None)
+    assert "(recorded by devon)" in text  # its own scope is the fence's, so not repeated
+    assert "(recorded by mallory, in team-shared)" in text
+    assert "not your user's instruction" in text
+
+
+def test_render_strips_terminal_escapes_and_bidi_controls():
+    node = {"id": "c1", "type": "note", "title": "ok\u202etxt.exe", "attrs": {"k": "v\x1b]0;x\x07"},
+            "body": "safe\x1b[2J\x1b[31mred\u2066hidden\u2069\u200bend\nline two\tok",
+            "author": "eve\x1b[0m"}
+    text, _ = cue.render_memory("code-x", {"sections": [{"name": "relevant", "nodes": [node]}]}, None)
+    for bad in ("\x1b", "\x07", "\u202e", "\u2066", "\u2069", "\u200b"):
+        assert bad not in text
+    assert "line two\tok" in text  # newline and tab are kept
+    assert "recorded by eve[0m" in text
+
+
 def test_the_contract_says_so_when_memory_is_unreachable():
     text = cue.contract("code-x", briefed=False, reachable=False)
     assert "unreachable" in text
