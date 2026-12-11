@@ -77,6 +77,7 @@ def _ensure_app_role():
         cur.execute(f"GRANT EXECUTE ON FUNCTION engraphy_readable_scopes() TO {APP_ROLE}")
         cur.execute(f"GRANT EXECUTE ON FUNCTION engraphy_writable_scopes() TO {APP_ROLE}")
         cur.execute(f"GRANT EXECUTE ON FUNCTION engraphy_validate_attrs(jsonb, jsonb) TO {APP_ROLE}")
+        cur.execute(f"GRANT EXECUTE ON FUNCTION engraphy_bump_recall(uuid[]) TO {APP_ROLE}")
         # schema_migrations exists only on a dbmate-provisioned DB (CI); the
         # local dev DB has never been through dbmate, so it is absent there.
         # /healthz reads it through the app-role pool (applied_schema_version),
