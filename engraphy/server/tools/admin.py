@@ -8,7 +8,8 @@ every other tool. Two gates apply, in this order:
   1. Token-role gate (app.py, before dispatch): admin_* are in auth.WRITE_TOOLS,
      so a readonly token is refused with ENGRAPHY_ROLE before we run at all.
   2. Space-admin gate (here, _assert_space_admin): a readwrite token whose
-     principal is a plain member is refused with ENGRAPHY_ROLE. This is the
+     principal is a plain member, or any token minted with no_scope_all, is
+     refused with ENGRAPHY_ROLE. This is the
      primary space-admin check; migration 0016's RLS policies are the backstop
      (space-match AND caller is space_admin), so even if this gate were bypassed
      the write itself still fails closed.
@@ -46,7 +47,18 @@ async def _assert_space_admin(conn, ctx) -> None:
     principals under RLS (principals_read is a plain space-match SELECT policy,
     so the caller's own row is always visible). This is the exact condition
     migration 0016's write policies also encode -- app gate and RLS backstop
-    agree by construction."""
+    agree by construction.
+
+    A token minted with `no_scope_all` (migration 0023) is refused here first,
+    whatever its principal's role. That flag exists for unattended sessions: a
+    credential that may not even ask the broad `scope='all'` question. Every
+    admin tool can widen reach past that line in one call -- admin_token_create
+    mints the same principal an unrestricted token, admin_grant and
+    admin_scope_visibility widen what any token reads -- so a restricted token
+    that could reach them would carry its restriction only until it chose to
+    drop it. Administration takes an unrestricted credential."""
+    if ctx.no_scope_all:
+        raise ToolError("ROLE", "a token minted with no_scope_all may not use admin tools")
     cur = conn.cursor()
     await cur.execute(
         "SELECT role FROM principals WHERE space_id = %s AND id = %s",
