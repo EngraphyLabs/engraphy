@@ -12,6 +12,7 @@ is supervised, so it shells out to whatever the operator's install actually need
 or prints a reminder if the operator didn't give one.
 """
 import datetime
+import os
 import pathlib
 import shutil
 import subprocess
@@ -37,15 +38,47 @@ def expected_schema_version(migrations_dir: pathlib.Path) -> str:
     return versions[-1]
 
 
+def libpq_conninfo_and_env(conninfo: str) -> tuple[str, dict]:
+    """Split a conninfo (URL or key=value) into one safe to put on a command
+    line and an environment that carries the password as PGPASSWORD.
+
+    A password in argv is readable by every local user for as long as the
+    child runs (`ps`, /proc/<pid>/cmdline). libpq clients (pg_dump,
+    pg_restore) read PGPASSWORD from the environment, which only the same user
+    and root can see. Returns the conninfo unchanged when it has no password."""
+    params = psycopg.conninfo.conninfo_to_dict(conninfo)
+    password = params.pop("password", None)
+    env = dict(os.environ)
+    if password is None:
+        return conninfo, env
+    env["PGPASSWORD"] = str(password)
+    return psycopg.conninfo.make_conninfo(**params), env
+
+
+def create_private_file(path: pathlib.Path) -> None:
+    """Create (or truncate) `path` readable by its owner only, before anything
+    is written into it. A dump or an export bundle carries every private scope
+    and, for a pg_dump, the api_tokens hashes; under the usual 022 umask it
+    would otherwise land world-readable. chmod again for a file that already
+    existed with wider bits (O_CREAT's mode applies only on creation)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.close(fd)
+    os.chmod(path, 0o600)
+
+
 def pre_dump(conninfo: str, dump_dir: pathlib.Path) -> pathlib.Path:
     dump_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
     dump_path = dump_dir / f"pre-migrate-{stamp}.pgdump"
     if shutil.which("pg_dump") is None:
         raise MigrateError("pg_dump not found on PATH -- install the Postgres client tools")
+    # pg_dump keeps the mode of a file that already exists, so creating it
+    # private first is what makes the dump private.
+    create_private_file(dump_path)
+    safe_conninfo, env = libpq_conninfo_and_env(conninfo)
     result = subprocess.run(
-        ["pg_dump", "--format=custom", "--file", str(dump_path), conninfo],
-        capture_output=True, text=True, check=False,
+        ["pg_dump", "--format=custom", "--file", str(dump_path), safe_conninfo],
+        capture_output=True, text=True, check=False, env=env,
     )
     if result.returncode != 0:
         raise MigrateError(f"pre-dump failed: {result.stderr.strip()}")
@@ -55,9 +88,13 @@ def pre_dump(conninfo: str, dump_dir: pathlib.Path) -> pathlib.Path:
 def dbmate_up(conninfo: str, migrations_dir: pathlib.Path) -> str:
     if shutil.which("dbmate") is None:
         raise MigrateError("dbmate not found on PATH -- install it before running migrate")
+    # dbmate reads DATABASE_URL from its environment when --url is absent;
+    # passing it there keeps the password out of argv (see
+    # libpq_conninfo_and_env). dbmate wants a URL, which conninfo is here.
     result = subprocess.run(
-        ["dbmate", "--migrations-dir", str(migrations_dir), "--no-dump-schema", "--url", conninfo, "up"],
+        ["dbmate", "--migrations-dir", str(migrations_dir), "--no-dump-schema", "up"],
         capture_output=True, text=True, check=False,
+        env={**os.environ, "DATABASE_URL": conninfo},
     )
     if result.returncode != 0:
         raise MigrateError(f"dbmate up failed: {result.stderr.strip() or result.stdout.strip()}")

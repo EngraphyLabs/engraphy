@@ -11,6 +11,8 @@ reproduces the same vectors.
 
 import csv
 import json
+import stat
+import sys
 
 import psycopg
 import pytest
@@ -160,6 +162,9 @@ def test_export_writes_every_scope_node_and_edge(spaces, tmp_path):
     assert statuses["Gamma old"] == "superseded" and statuses["Delta"] == "archived"
     assert statuses["Beta restated"] == "merged"
     assert all("embedding" not in x for x in lines), "a bundle carries no vectors"
+    if sys.platform != "win32":
+        # every private scope is in here: owner-only, whatever the umask
+        assert stat.S_IMODE(bundle.stat().st_mode) == 0o600
 
 
 def test_export_connection_refuses_writes(spaces):
