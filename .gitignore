@@ -39,3 +39,7 @@ runs/
 
 # Claude Code working directory -- per-machine agent settings, not product.
 .claude/
+
+# A locally built dbmate. Installs pin the official release by sha256
+# (Dockerfile, ci.yml); never commit a binary in its place.
+dbmate-bin

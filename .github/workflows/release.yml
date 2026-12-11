@@ -24,6 +24,19 @@ jobs:
       contents: write        # create the release and upload its assets
     steps:
       - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+
+      # Branch protection guards main, not tags: a `v*` tag pushed onto a
+      # commit that never went through main would otherwise publish images
+      # and a registry record built from unreviewed code. Refuse unless the
+      # tagged commit is already on main. (A tag ruleset restricting who may
+      # create `v*` is the other half; it lives in repository settings.)
+      - name: tagged commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"; exit 1; }
+
       - uses: actions/setup-python@v6
         with: {python-version: '3.12'}
 

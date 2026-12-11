@@ -18,6 +18,11 @@ on:
   # them forever and could not merge. A change under ide/ runs this suite as
   # well as ide-ci.yml. Any job the ruleset names stays unfiltered.
   pull_request:
+# Read-only token. None of these jobs writes to the repository, packages or
+# releases, so they should not inherit whatever the repository default is.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

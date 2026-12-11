@@ -11,6 +11,11 @@ on:
   pull_request:
     paths: ['ide/vscode-engraphy/**', '.github/workflows/ide-ci.yml']
 
+# Read-only token. None of these jobs writes to the repository, packages or
+# releases, so they should not inherit whatever the repository default is.
+permissions:
+  contents: read
+
 jobs:
   # Named ide-test, never test: the main ruleset requires a check named test,
   # and that name belongs to ci.yml's engine suite alone.
